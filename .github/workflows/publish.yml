@@ -1,0 +1,115 @@
+# Publishes https://extended-mark.github.io: Extended Mark's site, built from the main branch of extended-mark/extended-mark,
+# which only a release changes. Asked every hour, it does something only when that branch has moved; "Run workflow"
+# publishes at once. It needs no secret: the source is public, and Pages takes this run's own token.
+#
+# Pages has to be on here, once: Settings, Pages, Source: GitHub Actions.
+# GitHub stops the hourly run after 60 days without a commit here, and says so by mail: run it by hand, and enable it again.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # one at a time, and one that has begun to publish is let finish. A pull request has its own
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
+  cancel-in-progress: false
+
+env:
+  SOURCE: extended-mark/extended-mark
+  CARGO_TERM_COLOR: never
+  ZIGLANG: "0.17.1"
+  CARGO_NET_RETRY: "10"
+  npm_config_fetch_retries: "5"
+
+jobs:
+  moved:
+    name: Whether there is something new
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      build: ${{ steps.source.outputs.build }}
+    steps:
+      - id: source
+        run: |
+          commit=$(git ls-remote "https://github.com/$SOURCE" refs/heads/main | cut -f1)
+          test -n "$commit"
+          there=$(curl -fsSL "https://extended-mark.github.io/built-from.txt?$GITHUB_RUN_ID" || true)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$there" = "$commit" ]; then build=false; else build=true; fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "main is $commit, the site is from ${there:-nothing yet}: build $build" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: The site's files
+    needs: moved
+    if: needs.moved.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: here
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SOURCE }}
+          ref: ${{ needs.moved.outputs.commit }}
+          path: source
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "source/**/package-lock.json"
+      - name: The old addresses' test
+        run: node --test here/test/*.test.mjs
+      - name: Rust, for wasm32-wasip1
+        run: rustup toolchain install stable --profile minimal --target wasm32-wasip1 && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: source/compiler
+          key: wasm
+      - name: xtmd.wasm
+        working-directory: source
+        run: pip install "ziglang==$ZIGLANG" && XTMD_ZIG="python3 -m ziglang" compiler/wasm/build.sh
+      - name: The compiler, which some packages are built with
+        working-directory: source/compiler
+        run: cargo build --release -p xtmd
+      - name: The packages it is made of
+        working-directory: source
+        run: node tools/release/build-ts.mjs
+      - name: The site, tried in a browser as Pages will have it
+        working-directory: source/apps/playground
+        run: XTMD_CHROMIUM="$(command -v google-chrome || command -v chromium)" node --test test/pages.test.mjs
+      - name: Its files
+        run: |
+          (cd source/apps/playground && node pages.mjs "$RUNNER_TEMP/site")
+          node here/redirects.mjs "$RUNNER_TEMP/site"
+          echo "${{ needs.moved.outputs.commit }}" > "$RUNNER_TEMP/site/built-from.txt"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/site
+
+  publish:
+    name: Published
+    needs: build
+    # a pull request only builds it
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
