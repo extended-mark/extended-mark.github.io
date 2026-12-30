@@ -1,0 +1,32 @@
+{
+  "name": "@extended-mark/mui",
+  "private": true,
+  "description": "Material UI for Extended Mark: core's widgets drawn by Material UI's components, for documents in React. Extended Mark lays the page out, Material UI draws what is in it",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@extended-mark/runtime": "0.4.1",
+    "@extended-mark/widgets": "0.4.1"
+  },
+  "peerDependencies": {
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.0",
+    "@extended-mark/react": "0.4.1",
+    "@mui/icons-material": "^9.0.0",
+    "@mui/material": "^9.0.0",
+    "react": "^19.0.0"
+  },
+  "version": "0.0.0"
+}
